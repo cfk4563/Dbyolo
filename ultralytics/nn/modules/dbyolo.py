@@ -57,8 +57,7 @@ class Cat(nn.Module):
         输出：
             融合后的特征图 [batch_size, in_channels, height, width]
         """
-        x_ccd = x[0]
-        x_dem = x[1]
+        x_ccd, x_dem = torch.chunk(x[0], chunks=2, dim=0)
         batch_size, C, height, width = x_ccd.size()
 
         # 计算注意力

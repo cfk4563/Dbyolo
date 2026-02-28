@@ -146,14 +146,13 @@ class BaseModel(torch.nn.Module):
         Returns:
             (torch.Tensor): The last output of the model.
         """
-        y, y2, dt, embeddings = [], [], [], []  # outputs
+        y, dt, embeddings = [], [], []
+        x = torch.concat([x1,x2],dim=0) # outputs
         for m in self.model:
             if m.part == "backbone":
-                x1 = m(x1)
-                y.append(x1 if m.i in self.save else None)
-            elif m.part == "backbone2":
-                x2  = m(x2)
-                y.append(x2 if m.i in self.save else None)
+                
+                x = m(x)
+                y.append(x if m.i in self.save else None)
             else:
                 if m.f != -1:  # if not from previous layer
                     x = y[m.f] if isinstance(m.f, int) else [x if j == -1 else y[j] for j in m.f]  # from earlier layers
@@ -1020,7 +1019,7 @@ def parse_model(d, ch, verbose=True):  # model_dict, input_channels(3)
             C2f_BiFocus
         }
     )
-    for i, (f, n, m, args) in enumerate(d["backbone"] + d["backbone2"] + d["cat"] + d["head"]):  # from, number, module, args
+    for i, (f, n, m, args) in enumerate(d["backbone"] + d["cat"] + d["head"]):  # from, number, module, args
         m = (
             getattr(torch.nn, m[3:])
             if "nn." in m
@@ -1098,8 +1097,6 @@ def parse_model(d, ch, verbose=True):  # model_dict, input_channels(3)
         m_.i, m_.f, m_.type = i, f, t  # attach index, 'from' index, type
         if i<len(d["backbone"]):
             m_.part = "backbone"
-        elif i<len(d["backbone"])+len(d["backbone2"]):
-            m_.part = "backbone2"
         else:
             m_.part = "head"
         if verbose:
