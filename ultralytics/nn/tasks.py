@@ -150,7 +150,6 @@ class BaseModel(torch.nn.Module):
         x = torch.concat([x1,x2],dim=0) # outputs
         for m in self.model:
             if m.part == "backbone":
-                
                 x = m(x)
                 y.append(x if m.i in self.save else None)
             else:

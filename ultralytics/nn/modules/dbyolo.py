@@ -1,8 +1,12 @@
+import sys
+
+sys.path.append("/home/chenfk/chenfk/dbyolo/Dbyolo")
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from ultralytics.nn.modules.conv import Conv
+from ultralytics.nn.modules.conv import Conv,CBAM
 
 #######################################
 #######################################
@@ -43,6 +47,7 @@ class Cat(nn.Module):
     def __init__(self, in_channels):
         super(Cat, self).__init__()
         # 降维以计算注意力
+        self.in_channels = in_channels
         self.query_conv = nn.Conv2d(in_channels, in_channels // 8, kernel_size=1)
         self.key_conv = nn.Conv2d(in_channels, in_channels // 8, kernel_size=1)
         self.value_conv = nn.Conv2d(in_channels, in_channels, kernel_size=1)
@@ -64,7 +69,7 @@ class Cat(nn.Module):
         proj_query = self.query_conv(x_ccd).view(batch_size, -1, width * height).permute(0, 2, 1)  # [B, H*W, C//8]
         proj_key = self.key_conv(x_dem).view(batch_size, -1, width * height)  # [B, C//8, H*W]
         energy = torch.bmm(proj_query, proj_key)  # [B, H*W, H*W]
-        attention = F.softmax(energy, dim=-1)  # 注意力权重
+        attention = F.softmax(energy / (self.in_channels ** 0.5), dim=-1)  # 注意力权重
 
         # 应用注意力到 DEM 特征
         proj_value = self.value_conv(x_dem).view(batch_size, -1, width * height)  # [B, C, H*W]
@@ -74,6 +79,7 @@ class Cat(nn.Module):
         # 残差连接融合
         out = self.gamma * out + x_ccd
         return out
+
 
 ################### 消融实验  ################
 class Cat_noAttention(nn.Module):
@@ -100,7 +106,6 @@ class Cat_noGamma(nn.Module):
         self.query_conv = nn.Conv2d(in_channels, in_channels // 8, kernel_size=1)
         self.key_conv = nn.Conv2d(in_channels, in_channels // 8, kernel_size=1)
         self.value_conv = nn.Conv2d(in_channels, in_channels, kernel_size=1)
-
 
     def forward(self, x):
         """
@@ -436,36 +441,48 @@ class DWTForward(nn.Module):
 
         return ll, yh
 
+# class HWD(nn.Module):
+#     def __init__(self, in_ch, out_ch):
+#         super(HWD, self).__init__()
+#         self.wt = DWTForward(J=1, mode='zero', wave='haar')
+#         self.conv = Conv(in_ch * 4, out_ch, 1, 1)
+
+#     def forward(self, x):
+#         yL, yH = self.wt(x)
+#         y_HL = yH[0][:, :, 0, ::]
+#         y_LH = yH[0][:, :, 1, ::]
+#         y_HH = yH[0][:, :, 2, ::]
+#         x = torch.cat([yL, y_HL, y_LH, y_HH], dim=1)
+#         x = self.conv(x)
+
+#         return x
+
+
 class HWD(nn.Module):
     def __init__(self, in_ch, out_ch):
         super(HWD, self).__init__()
         self.wt = DWTForward(J=1, mode='zero', wave='haar')
-        self.conv = Conv(in_ch * 4, out_ch, 1, 1)
+        self.conv = nn.MaxPool2d(kernel_size=2, stride=2)
+        self.edge_attn = nn.Sequential(
+            nn.Conv2d(in_ch * 3, in_ch * 3, kernel_size=1, groups=in_ch),
+            nn.Sigmoid()
+        )
+
+        self.conv3 = nn.Sequential(
+            nn.Conv2d(in_ch*4, out_ch, kernel_size=1, stride=1, bias=False),
+            nn.BatchNorm2d(out_ch),
+            nn.ReLU(inplace=True)
+        )
 
     def forward(self, x):
-        yL, yH = self.wt(x)
-        y_HL = yH[0][:, :, 0, ::]
-        y_LH = yH[0][:, :, 1, ::]
-        y_HH = yH[0][:, :, 2, ::]
-        x = torch.cat([yL, y_HL, y_LH, y_HH], dim=1)
+        _, yH = self.wt(x)
         x = self.conv(x)
-
-        return x
-
-class HWD(nn.Module):
-    def __init__(self, in_ch, out_ch):
-        super(HWD, self).__init__()
-        self.wt = DWTForward(J=1, mode='zero', wave='haar')
-        self.conv = Conv(in_ch * 4, out_ch, 1, 1)
-
-    def forward(self, x):
-        yL, yH = self.wt(x)
-        y_HL = yH[0][:, :, 0, ::]
-        y_LH = yH[0][:, :, 1, ::]
-        y_HH = yH[0][:, :, 2, ::]
-        x = torch.cat([yL, y_HL, y_LH, y_HH], dim=1)
-        x = self.conv(x)
-
+        high = yH[0] # [B, C, 3, H, W]
+        b, c, _, h, w = high.shape
+        high_cat = high.reshape(b, c * 3, h, w) # 转换为 [B, 3C, H, W]
+        
+        attn = self.edge_attn(high_cat)
+        x = self.conv3(torch.cat([x, high_cat * attn], dim=1))
         return x
 
 #################################################
@@ -644,6 +661,17 @@ class BiFPN(nn.Module):
 
 
 if __name__ == '__main__':
-    x = torch.randn(1, 128, 80, 80)
-    hwd = HWD(128,256)
-    y = hwd(x)
+
+    # x = torch.randn(1, 128, 80, 80)
+    # hwd = HWD(128,256)
+    # trainable_params = sum(p.numel() for p in hwd.parameters() if p.requires_grad)
+    # print(f"可训练参数量: {trainable_params / 1e6:.6f}M")
+    # y = hwd(x)
+    # print(y.shape)
+
+    x = torch.randn(1, 128, 160, 160)
+    hwd = Cat(128)
+    trainable_params = sum(p.numel() for p in hwd.parameters() if p.requires_grad)
+    print(f"可训练参数量: {trainable_params / 1e6:.6f}M")
+    y = hwd([torch.cat([x, x], dim=0)])
+    print(y.shape)

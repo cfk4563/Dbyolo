@@ -8,8 +8,8 @@ from ultralytics import YOLO
 
 if __name__ == '__main__':
 
-    model = YOLO("sccyolo.yaml")
-    results = model.train(data="LROC.yaml",epochs=200, batch=4, imgsz=640, pretrained=False)
+    model = YOLO("dbyolo.yaml")
+    results = model.train(data="LROC.yaml",epochs=200, batch=16, imgsz=640, pretrained=False)
 
 # from ultralytics import YOLO
 
