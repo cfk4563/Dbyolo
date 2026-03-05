@@ -25,5 +25,5 @@ if __name__ == '__main__':
     # for name in model:
     #     f = os.path.join(dir, name,r"weights\best.pt")
 
-    model = YOLO("/home/chenfk/chenfk/dbyolo/Dbyolo/runs/detect/sccyolo-LROC/weights/best.pt")
+    model = YOLO("/home/chenfk/chenfk/dbyolo/Dbyolo/runs/detect/train19/weights/best.pt")
     model.val(data="LROC.yaml", split="test", epochs=200, imgsz= 640)

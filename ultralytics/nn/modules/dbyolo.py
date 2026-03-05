@@ -44,9 +44,9 @@ class AaN(nn.Module):
 ################ Attention feature fusion ###########
 
 class Cat(nn.Module):
-    def __init__(self, in_channels):
+    def __init__(self, in_channels,size=2):
         super(Cat, self).__init__()
-        # 降维以计算注意力
+        self.size = size
         self.in_channels = in_channels
         self.query_conv = nn.Conv2d(in_channels, in_channels // 8, kernel_size=1)
         self.key_conv = nn.Conv2d(in_channels, in_channels // 8, kernel_size=1)
@@ -54,31 +54,50 @@ class Cat(nn.Module):
         # 可学习的融合权重
         self.gamma = nn.Parameter(torch.zeros(1))
 
+    def window_partition(self, x):
+        """将 [B, C, H, W] 切分为 [B * num_windows, window_size, window_size, C]"""
+        B, C, H, W = x.shape
+        h_bin = H // self.size
+        w_bin = W // self.size
+        # [B, C, size, h_bin, size, w_bin]
+        x = x.view(B, C, self.size, h_bin, self.size, w_bin)
+        windows = x.permute(0, 2, 4, 1, 3, 5).contiguous().view(-1, C, h_bin, w_bin)
+        return windows
+
+    def window_reverse(self, windows,C, H, W):
+        """将窗口[b_new,C,n]合并回 [B, C, H, W]"""
+        h_bin = H // self.size
+        w_bin = W // self.size
+        B = windows.shape[0] // (self.size * self.size)
+        windows = windows.view(B, self.size, self.size, C, h_bin, w_bin,)
+        windows = windows.permute(0, 3, 1, 4, 2, 5).contiguous().view(B, C, H, W)
+        return windows
+
     def forward(self, x):
-        """
-        输入：
-            x_ccd: CCD 特征图 [batch_size, in_channels, height, width]
-            x_dem: DEM 特征图 [batch_size, in_channels, height, width]
-        输出：
-            融合后的特征图 [batch_size, in_channels, height, width]
-        """
+        # 假设 x[0] 是拼接好的特征
         x_ccd, x_dem = torch.chunk(x[0], chunks=2, dim=0)
-        batch_size, C, height, width = x_ccd.size()
+        B, C, H, W = x_ccd.size()
+        if H >= 160: self.size = 8
+        elif H >= 80: self.size = 4
+        elif H >= 40: self.size = 2
+        else: self.size = 1
+        B_new = int(B*self.size*self.size)
+        N = (H//self.size)*(W//self.size)
 
-        # 计算注意力
-        proj_query = self.query_conv(x_ccd).view(batch_size, -1, width * height).permute(0, 2, 1)  # [B, H*W, C//8]
-        proj_key = self.key_conv(x_dem).view(batch_size, -1, width * height)  # [B, C//8, H*W]
-        energy = torch.bmm(proj_query, proj_key)  # [B, H*W, H*W]
-        attention = F.softmax(energy, dim=-1)  # 注意力权重
+        x_ccd_win = self.window_partition(x_ccd) # b*4,c,h_new,w_new
+        x_dem_win = self.window_partition(x_dem) # b*4,c,h_new,w_new
 
-        # 应用注意力到 DEM 特征
-        proj_value = self.value_conv(x_dem).view(batch_size, -1, width * height)  # [B, C, H*W]
-        out = torch.bmm(proj_value, attention.permute(0, 2, 1))  # [B, C, H*W]
-        out = out.view(batch_size, C, height, width)  # [B, C, H, W]
+        q = self.query_conv(x_ccd_win).view(B_new, -1, N).permute(0, 2, 1) # b_new,n,c/8,
+        k = self.key_conv(x_dem_win).view(B_new, -1, N) # b_new,c/8,n
+        v = self.value_conv(x_dem_win).view(B_new, -1, N)# b_new,c,n
 
-        # 残差连接融合
-        out = self.gamma * out + x_ccd
-        return out
+        energy = torch.bmm(q, k)  # [b_new, n, n]
+        attention = F.softmax(energy, dim=-1) 
+        attn_out = torch.bmm(v, attention) #b_new,C,n
+        out = self.window_reverse(attn_out,C, H, W)
+        
+        # 5. 残差连接
+        return self.gamma * out + x_ccd
 
 
 ################### 消融实验  ################
@@ -669,7 +688,7 @@ if __name__ == '__main__':
     # y = hwd(x)
     # print(y.shape)
 
-    x = torch.randn(1, 128, 160, 160)
+    x = torch.randn(1, 128, 80, 80)
     hwd = Cat(128)
     trainable_params = sum(p.numel() for p in hwd.parameters() if p.requires_grad)
     print(f"可训练参数量: {trainable_params / 1e6:.6f}M")
