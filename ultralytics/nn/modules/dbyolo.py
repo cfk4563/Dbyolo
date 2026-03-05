@@ -69,7 +69,7 @@ class Cat(nn.Module):
         proj_query = self.query_conv(x_ccd).view(batch_size, -1, width * height).permute(0, 2, 1)  # [B, H*W, C//8]
         proj_key = self.key_conv(x_dem).view(batch_size, -1, width * height)  # [B, C//8, H*W]
         energy = torch.bmm(proj_query, proj_key)  # [B, H*W, H*W]
-        attention = F.softmax(energy / (self.in_channels ** 0.5), dim=-1)  # 注意力权重
+        attention = F.softmax(energy, dim=-1)  # 注意力权重
 
         # 应用注意力到 DEM 特征
         proj_value = self.value_conv(x_dem).view(batch_size, -1, width * height)  # [B, C, H*W]

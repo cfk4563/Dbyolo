@@ -1,0 +1,9 @@
+path: /home/chenfk/chenfk/dbyolo/Dbyolo/datasets/ODPLCD
+train: gray/train
+val: gray/val
+test: gray/test
+
+# Classes
+names:
+  0: crater
+
