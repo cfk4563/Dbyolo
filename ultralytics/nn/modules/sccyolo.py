@@ -98,6 +98,42 @@ class Cat(nn.Module):
         # 5. 残差连接
         return self.gamma * out + x_ccd
 
+class Cat_nochunk(nn.Module):
+    def __init__(self, in_channels):
+        super(Cat_nochunk, self).__init__()
+        # 降维以计算注意力
+        self.query_conv = nn.Conv2d(in_channels, in_channels // 8, kernel_size=1)
+        self.key_conv = nn.Conv2d(in_channels, in_channels // 8, kernel_size=1)
+        self.value_conv = nn.Conv2d(in_channels, in_channels, kernel_size=1)
+        # 可学习的融合权重
+        self.gamma = nn.Parameter(torch.zeros(1))
+
+    def forward(self, x):
+        """
+        输入：
+            x_ccd: CCD 特征图 [batch_size, in_channels, height, width]
+            x_dem: DEM 特征图 [batch_size, in_channels, height, width]
+        输出：
+            融合后的特征图 [batch_size, in_channels, height, width]
+        """
+        x_ccd, x_dem = torch.chunk(x[0], chunks=2, dim=0)
+        batch_size, C, height, width = x_ccd.size()
+
+        # 计算注意力
+        proj_query = self.query_conv(x_ccd).view(batch_size, -1, width * height).permute(0, 2, 1)  # [B, H*W, C//8]
+        proj_key = self.key_conv(x_dem).view(batch_size, -1, width * height)  # [B, C//8, H*W]
+        energy = torch.bmm(proj_query, proj_key)  # [B, H*W, H*W]
+        attention = F.softmax(energy, dim=-1)  # 注意力权重
+
+        # 应用注意力到 DEM 特征
+        proj_value = self.value_conv(x_dem).view(batch_size, -1, width * height)  # [B, C, H*W]
+        out = torch.bmm(proj_value, attention)  # [B, C, H*W]
+        out = out.view(batch_size, C, height, width)  # [B, C, H, W]
+
+        # 残差连接融合
+        out = self.gamma * out + x_ccd
+        return out
+
 
 ################### 消融实验  ################
 class Cat_noAttention(nn.Module):
@@ -793,8 +829,8 @@ if __name__ == '__main__':
     # print(y.shape)
 
     x = torch.randn(1, 128, 80, 80)
-    hwd = WF_noAttnCat(128,256)
+    hwd = Cat_nochunk(128)
     trainable_params = sum(p.numel() for p in hwd.parameters() if p.requires_grad)
     print(f"可训练参数量: {trainable_params / 1e6:.6f}M")
-    y = hwd(x)
+    y = hwd([torch.cat([x,x],dim=0)])
     print(y.shape)

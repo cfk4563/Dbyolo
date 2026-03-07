@@ -16,6 +16,7 @@ from ultralytics.nn.modules.sccyolo import (HWD,
     WF_noCat,
     WF_noAttnCat,
     Cat,
+    Cat_nochunk,
     CaC,
     AaN,
     DFM,
@@ -1100,7 +1101,19 @@ def parse_model(d, ch, verbose=True):  # model_dict, input_channels(3)
             c2 = args[0]
             c1 = ch[f]
             args = [*args[1:]]
-        elif m in frozenset({Cat, DFM, TFAM, CaC, AaN, DEA, MDFM, BiFPN,Cat_noGamma,Cat_onlyResnet,Cat_noAttention,Cat_onlyAttention}):
+        elif m in frozenset({Cat, 
+                             DFM, 
+                             TFAM, 
+                             CaC, 
+                             AaN, 
+                             DEA, 
+                             MDFM, 
+                             BiFPN,
+                             Cat_noGamma,
+                             Cat_onlyResnet,
+                             Cat_noAttention,
+                             Cat_onlyAttention,
+                             Cat_nochunk}):
             c2 = ch[f[0]]
             args = [c2]
         elif m is CDC:

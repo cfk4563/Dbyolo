@@ -29,9 +29,9 @@ backbone:
   - [-1, 1, SPPF, [1024, 5]] # 21
 
 cat:
-  - [[4], 1, Cat, []] # 10
-  - [[6], 1, Cat, []] # 11
-  - [[9], 1, Cat, []] # 12
+  - [[4], 1, Cat_nochunk, []] # 10
+  - [[6], 1, Cat_nochunk, []] # 11
+  - [[9], 1, Cat_nochunk, []] # 12
 
 # YOLOv8.0n head
 head:
