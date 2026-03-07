@@ -10,7 +10,22 @@ from pathlib import Path
 import thop
 import torch
 
-from ultralytics.nn.modules.dbyolo import HWD,Cat,CaC,AaN,DFM,TFAM,MDFM,BiFPN,Cat_noGamma,Cat_onlyResnet,Cat_noAttention,Cat_onlyAttention
+from ultralytics.nn.modules.sccyolo import (HWD,
+    WaveFusion,
+    WF_noAttn,
+    WF_noCat,
+    WF_noAttnCat,
+    Cat,
+    CaC,
+    AaN,
+    DFM,
+    TFAM,
+    MDFM,
+    BiFPN,
+    Cat_noGamma,
+    Cat_onlyResnet,
+    Cat_noAttention,
+    Cat_onlyAttention)
 from ultralytics.nn.modules.deyolo import DEA,C2f_BiFocus
 from ultralytics.nn.modules.yolofusion import CDC
 
@@ -981,6 +996,10 @@ def parse_model(d, ch, verbose=True):  # model_dict, input_channels(3)
             ELAN1,
             ADown,
             HWD,
+            WaveFusion,
+            WF_noAttn,
+            WF_noCat,
+            WF_noAttnCat,
             AConv,
             SPPELAN,
             C2fAttn,

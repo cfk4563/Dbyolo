@@ -20,8 +20,8 @@ class CaC(nn.Module):
         self.bn = nn.BatchNorm2d(in_channels)  # 添加 BN 提升稳定性
 
     def forward(self, x):
-        x_ccd = x[0]  # [B, C, H, W]
-        x_dem = x[1]  # [B, C, H, W]
+        x_ccd, x_dem = torch.chunk(x[0], chunks=2, dim=0)
+
         # 沿通道维度拼接
         out = torch.cat([x_ccd, x_dem], dim=1)  # [B, 2*C, H, W]
         # 1x1 卷积降维
@@ -35,8 +35,7 @@ class AaN(nn.Module):
         self.bn = nn.BatchNorm2d(in_channels)
 
     def forward(self, x):
-        x_ccd = x[0]
-        x_dem = x[1]
+        x_ccd, x_dem = torch.chunk(x[0], chunks=2, dim=0)
         out = self.bn(x_ccd + x_dem)
         return out
 
@@ -108,50 +107,70 @@ class Cat_noAttention(nn.Module):
 
     def forward(self, x):
 
-        x_ccd = x[0]
-        x_dem = x[1]
+        x_ccd, x_dem = torch.chunk(x[0], chunks=2, dim=0)
 
         # 残差连接融合
         out = self.gamma * x_dem + x_ccd
         return out
 
+
 ###################################################
 ###################################################
 
 class Cat_noGamma(nn.Module):
-    def __init__(self, in_channels):
+    def __init__(self, in_channels,size=2):
         super(Cat_noGamma, self).__init__()
-        # 降维以计算注意力
+        self.size = size
+        self.in_channels = in_channels
         self.query_conv = nn.Conv2d(in_channels, in_channels // 8, kernel_size=1)
         self.key_conv = nn.Conv2d(in_channels, in_channels // 8, kernel_size=1)
         self.value_conv = nn.Conv2d(in_channels, in_channels, kernel_size=1)
 
+    def window_partition(self, x):
+        """将 [B, C, H, W] 切分为 [B * num_windows, window_size, window_size, C]"""
+        B, C, H, W = x.shape
+        h_bin = H // self.size
+        w_bin = W // self.size
+        # [B, C, size, h_bin, size, w_bin]
+        x = x.view(B, C, self.size, h_bin, self.size, w_bin)
+        windows = x.permute(0, 2, 4, 1, 3, 5).contiguous().view(-1, C, h_bin, w_bin)
+        return windows
+
+    def window_reverse(self, windows,C, H, W):
+        """将窗口[b_new,C,n]合并回 [B, C, H, W]"""
+        h_bin = H // self.size
+        w_bin = W // self.size
+        B = windows.shape[0] // (self.size * self.size)
+        windows = windows.view(B, self.size, self.size, C, h_bin, w_bin,)
+        windows = windows.permute(0, 3, 1, 4, 2, 5).contiguous().view(B, C, H, W)
+        return windows
+
     def forward(self, x):
-        """
-        输入：
-            x_ccd: CCD 特征图 [batch_size, in_channels, height, width]
-            x_dem: DEM 特征图 [batch_size, in_channels, height, width]
-        输出：
-            融合后的特征图 [batch_size, in_channels, height, width]
-        """
-        x_ccd = x[0]
-        x_dem = x[1]
-        batch_size, C, height, width = x_ccd.size()
+        # 假设 x[0] 是拼接好的特征
+        x_ccd, x_dem = torch.chunk(x[0], chunks=2, dim=0)
+        B, C, H, W = x_ccd.size()
+        if H >= 160: self.size = 8
+        elif H >= 80: self.size = 4
+        elif H >= 40: self.size = 2
+        else: self.size = 1
+        B_new = int(B*self.size*self.size)
+        N = (H//self.size)*(W//self.size)
 
-        # 计算注意力
-        proj_query = self.query_conv(x_ccd).view(batch_size, -1, width * height).permute(0, 2, 1)  # [B, H*W, C//8]
-        proj_key = self.key_conv(x_dem).view(batch_size, -1, width * height)  # [B, C//8, H*W]
-        energy = torch.bmm(proj_query, proj_key)  # [B, H*W, H*W]
-        attention = F.softmax(energy, dim=-1)  # 注意力权重
+        x_ccd_win = self.window_partition(x_ccd) # b*4,c,h_new,w_new
+        x_dem_win = self.window_partition(x_dem) # b*4,c,h_new,w_new
 
-        # 应用注意力到 DEM 特征
-        proj_value = self.value_conv(x_dem).view(batch_size, -1, width * height)  # [B, C, H*W]
-        out = torch.bmm(proj_value, attention.permute(0, 2, 1))  # [B, C, H*W]
-        out = out.view(batch_size, C, height, width)  # [B, C, H, W]
+        q = self.query_conv(x_ccd_win).view(B_new, -1, N).permute(0, 2, 1) # b_new,n,c/8,
+        k = self.key_conv(x_dem_win).view(B_new, -1, N) # b_new,c/8,n
+        v = self.value_conv(x_dem_win).view(B_new, -1, N)# b_new,c,n
 
-        # 残差连接融合
-        out = out + x_ccd
-        return out
+        energy = torch.bmm(q, k)  # [b_new, n, n]
+        attention = F.softmax(energy, dim=-1) 
+        attn_out = torch.bmm(v, attention) #b_new,C,n
+        out = self.window_reverse(attn_out,C, H, W)
+        
+        # 5. 残差连接
+        return out + x_ccd
+
 
 ###################################################
 ###################################################
@@ -162,11 +181,7 @@ class Cat_onlyResnet(nn.Module):
         self.gamma = nn.Parameter(torch.zeros(1))
 
     def forward(self, x):
-
-        x_ccd = x[0]
-        x_dem = x[1]
-
-        # 残差连接融合
+        x_ccd, x_dem = torch.chunk(x[0], chunks=2, dim=0)
         out = x_dem + x_ccd
         return out
 
@@ -174,37 +189,57 @@ class Cat_onlyResnet(nn.Module):
 ###################################################
 
 class Cat_onlyAttention(nn.Module):
-    def __init__(self, in_channels):
+    def __init__(self, in_channels,size=2):
         super(Cat_onlyAttention, self).__init__()
-        # 降维以计算注意力
+        self.size = size
+        self.in_channels = in_channels
         self.query_conv = nn.Conv2d(in_channels, in_channels // 8, kernel_size=1)
         self.key_conv = nn.Conv2d(in_channels, in_channels // 8, kernel_size=1)
         self.value_conv = nn.Conv2d(in_channels, in_channels, kernel_size=1)
-        # 可学习的融合权重
-        self.gamma = nn.Parameter(torch.zeros(1))
+        # # 可学习的融合权重
+        # self.gamma = nn.Parameter(torch.zeros(1))
+
+    def window_partition(self, x):
+        """将 [B, C, H, W] 切分为 [B * num_windows, window_size, window_size, C]"""
+        B, C, H, W = x.shape
+        h_bin = H // self.size
+        w_bin = W // self.size
+        # [B, C, size, h_bin, size, w_bin]
+        x = x.view(B, C, self.size, h_bin, self.size, w_bin)
+        windows = x.permute(0, 2, 4, 1, 3, 5).contiguous().view(-1, C, h_bin, w_bin)
+        return windows
+
+    def window_reverse(self, windows,C, H, W):
+        """将窗口[b_new,C,n]合并回 [B, C, H, W]"""
+        h_bin = H // self.size
+        w_bin = W // self.size
+        B = windows.shape[0] // (self.size * self.size)
+        windows = windows.view(B, self.size, self.size, C, h_bin, w_bin,)
+        windows = windows.permute(0, 3, 1, 4, 2, 5).contiguous().view(B, C, H, W)
+        return windows
 
     def forward(self, x):
-        """
-        输入：
-            x_ccd: CCD 特征图 [batch_size, in_channels, height, width]
-            x_dem: DEM 特征图 [batch_size, in_channels, height, width]
-        输出：
-            融合后的特征图 [batch_size, in_channels, height, width]
-        """
-        x_ccd = x[0]
-        x_dem = x[1]
-        batch_size, C, height, width = x_ccd.size()
+        # 假设 x[0] 是拼接好的特征
+        x_ccd, x_dem = torch.chunk(x[0], chunks=2, dim=0)
+        B, C, H, W = x_ccd.size()
+        if H >= 160: self.size = 8
+        elif H >= 80: self.size = 4
+        elif H >= 40: self.size = 2
+        else: self.size = 1
+        B_new = int(B*self.size*self.size)
+        N = (H//self.size)*(W//self.size)
 
-        # 计算注意力
-        proj_query = self.query_conv(x_ccd).view(batch_size, -1, width * height).permute(0, 2, 1)  # [B, H*W, C//8]
-        proj_key = self.key_conv(x_dem).view(batch_size, -1, width * height)  # [B, C//8, H*W]
-        energy = torch.bmm(proj_query, proj_key)  # [B, H*W, H*W]
-        attention = F.softmax(energy, dim=-1)  # 注意力权重
+        x_ccd_win = self.window_partition(x_ccd) # b*4,c,h_new,w_new
+        x_dem_win = self.window_partition(x_dem) # b*4,c,h_new,w_new
 
-        # 应用注意力到 DEM 特征
-        proj_value = self.value_conv(x_dem).view(batch_size, -1, width * height)  # [B, C, H*W]
-        out = torch.bmm(proj_value, attention.permute(0, 2, 1))  # [B, C, H*W]
-        out = out.view(batch_size, C, height, width)  # [B, C, H, W]
+        q = self.query_conv(x_ccd_win).view(B_new, -1, N).permute(0, 2, 1) # b_new,n,c/8,
+        k = self.key_conv(x_dem_win).view(B_new, -1, N) # b_new,c/8,n
+        v = self.value_conv(x_dem_win).view(B_new, -1, N)# b_new,c,n
+
+        energy = torch.bmm(q, k)  # [b_new, n, n]
+        attention = F.softmax(energy, dim=-1) 
+        attn_out = torch.bmm(v, attention) #b_new,C,n
+        out = self.window_reverse(attn_out,C, H, W)
 
         return out
 
@@ -306,8 +341,7 @@ class TFAM(nn.Module):
         )
 
     def forward(self, x):
-        x1 = x[0]
-        x2 = x[1]
+        x1, x2 = torch.chunk(x[0], chunks=2, dim=0)
         if self.reduction is not None:
             x1 = self.reduction(x1)
             x2 = self.reduction(x2)
@@ -349,8 +383,7 @@ class DFM(nn.Module):
     def forward(self, x, log=None, module_name=None,
                 img_name=None):
         # channel part
-        t1 = x[0]
-        t2 = x[1]
+        t1,t2 = torch.chunk(x[0], chunks=2, dim=0)
         t1_channel_avg_pool = self.avg_pool(t1)  # b,c,1,1
         t1_channel_max_pool = self.max_pool(t1)  # b,c,1,1
         t2_channel_avg_pool = self.avg_pool(t2)  # b,c,1,1
@@ -460,26 +493,26 @@ class DWTForward(nn.Module):
 
         return ll, yh
 
-# class HWD(nn.Module):
-#     def __init__(self, in_ch, out_ch):
-#         super(HWD, self).__init__()
-#         self.wt = DWTForward(J=1, mode='zero', wave='haar')
-#         self.conv = Conv(in_ch * 4, out_ch, 1, 1)
-
-#     def forward(self, x):
-#         yL, yH = self.wt(x)
-#         y_HL = yH[0][:, :, 0, ::]
-#         y_LH = yH[0][:, :, 1, ::]
-#         y_HH = yH[0][:, :, 2, ::]
-#         x = torch.cat([yL, y_HL, y_LH, y_HH], dim=1)
-#         x = self.conv(x)
-
-#         return x
-
-
 class HWD(nn.Module):
     def __init__(self, in_ch, out_ch):
         super(HWD, self).__init__()
+        self.wt = DWTForward(J=1, mode='zero', wave='haar')
+        self.conv = Conv(in_ch * 4, out_ch, 1, 1)
+
+    def forward(self, x):
+        yL, yH = self.wt(x)
+        y_HL = yH[0][:, :, 0, ::]
+        y_LH = yH[0][:, :, 1, ::]
+        y_HH = yH[0][:, :, 2, ::]
+        x = torch.cat([yL, y_HL, y_LH, y_HH], dim=1)
+        x = self.conv(x)
+
+        return x
+
+
+class WaveFusion(nn.Module):
+    def __init__(self, in_ch, out_ch):
+        super(WaveFusion, self).__init__()
         self.wt = DWTForward(J=1, mode='zero', wave='haar')
         self.conv = nn.MaxPool2d(kernel_size=2, stride=2)
         self.edge_attn = nn.Sequential(
@@ -502,6 +535,76 @@ class HWD(nn.Module):
         
         attn = self.edge_attn(high_cat)
         x = self.conv3(torch.cat([x, high_cat * attn], dim=1))
+        return x
+
+
+class WF_noAttn(nn.Module):
+    def __init__(self, in_ch, out_ch):
+        super(WF_noAttn, self).__init__()
+        self.wt = DWTForward(J=1, mode='zero', wave='haar')
+        self.conv = nn.MaxPool2d(kernel_size=2, stride=2)
+
+        self.conv3 = nn.Sequential(
+            nn.Conv2d(in_ch*4, out_ch, kernel_size=1, stride=1, bias=False),
+            nn.BatchNorm2d(out_ch),
+            nn.ReLU(inplace=True)
+        )
+
+    def forward(self, x):
+        _, yH = self.wt(x)
+        x = self.conv(x)
+        high = yH[0] # [B, C, 3, H, W]
+        b, c, _, h, w = high.shape
+        high_cat = high.reshape(b, c * 3, h, w) # 转换为 [B, 3C, H, W]
+        x = self.conv3(torch.cat([x, high_cat], dim=1))
+        return x
+
+class WF_noCat(nn.Module):
+    def __init__(self, in_ch, out_ch):
+        super(WF_noCat, self).__init__()
+        self.wt = DWTForward(J=1, mode='zero', wave='haar')
+        self.conv = nn.MaxPool2d(kernel_size=2, stride=2)
+        self.edge_attn = nn.Sequential(
+            nn.Conv2d(in_ch * 3, in_ch * 3, kernel_size=1, groups=in_ch),
+            nn.Sigmoid()
+        )
+
+        self.conv3 = nn.Sequential(
+            nn.Conv2d(in_ch*3, out_ch, kernel_size=1, stride=1, bias=False),
+            nn.BatchNorm2d(out_ch),
+            nn.ReLU(inplace=True)
+        )
+
+    def forward(self, x):
+        _, yH = self.wt(x)
+        x = self.conv(x)
+        high = yH[0] # [B, C, 3, H, W]
+        b, c, _, h, w = high.shape
+        high_cat = high.reshape(b, c * 3, h, w) # 转换为 [B, 3C, H, W]
+        
+        attn = self.edge_attn(high_cat)
+        out = self.conv3(high_cat * attn)
+        return out
+
+class WF_noAttnCat(nn.Module):
+    def __init__(self, in_ch, out_ch):
+        super(WF_noAttnCat, self).__init__()
+        self.wt = DWTForward(J=1, mode='zero', wave='haar')
+        self.conv = nn.MaxPool2d(kernel_size=2, stride=2)
+
+        self.conv3 = nn.Sequential(
+            nn.Conv2d(in_ch*3, out_ch, kernel_size=1, stride=1, bias=False),
+            nn.BatchNorm2d(out_ch),
+            nn.ReLU(inplace=True)
+        )
+
+    def forward(self, x):
+        _, yH = self.wt(x)
+        x = self.conv(x)
+        high = yH[0] # [B, C, 3, H, W]
+        b, c, _, h, w = high.shape
+        high_cat = high.reshape(b, c * 3, h, w) # 转换为 [B, 3C, H, W]
+        x = self.conv3(high_cat)
         return x
 
 #################################################
@@ -625,7 +728,7 @@ class MDFM(nn.Module):
 
     def forward(self, x):
         # 输入x是一个包含两个特征图的元组，x[0]和x[1]
-        x1, x2 = x[0], x[1]
+        x1, x2 = torch.chunk(x[0], chunks=2, dim=0)
         b, c, h, w = x1.shape[0], x1.shape[1], x1.shape[2], x1.shape[3]
 
         # 对x2进行上采样
@@ -673,9 +776,10 @@ class BiFPN(nn.Module):
         self.silu = nn.SiLU()
 
     def forward(self, x):
+        x1,x2 = torch.chunk(x[0], chunks=2, dim=0)
         w = self.w
         weight = w / (torch.sum(w, dim=0) + self.epsilon)
-        return self.conv(self.silu(weight[0] * x[0] + weight[1] * x[1]))
+        return self.conv(self.silu(weight[0] * x1 + weight[1] * x2))
 
 
 
@@ -689,8 +793,8 @@ if __name__ == '__main__':
     # print(y.shape)
 
     x = torch.randn(1, 128, 80, 80)
-    hwd = Cat(128)
+    hwd = WF_noAttnCat(128,256)
     trainable_params = sum(p.numel() for p in hwd.parameters() if p.requires_grad)
     print(f"可训练参数量: {trainable_params / 1e6:.6f}M")
-    y = hwd([torch.cat([x, x], dim=0)])
+    y = hwd(x)
     print(y.shape)
