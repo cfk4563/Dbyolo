@@ -9,7 +9,7 @@ from pathlib import Path
 
 import thop
 import torch
-
+from ultralytics.nn.modules.backbone import Backbone
 from ultralytics.nn.modules.sccyolo import (HWD,
     WaveFusion,
     WF_noAttn,
@@ -167,7 +167,10 @@ class BaseModel(torch.nn.Module):
         for m in self.model:
             if m.part == "backbone":
                 x = m(x)
-                y.append(x if m.i in self.save else None)
+                if hasattr(m, 'backbone'):
+                    y.extend(x)
+                else:
+                    y.append(x if m.i in self.save else None)
             else:
                 if m.f != -1:  # if not from previous layer
                     x = y[m.f] if isinstance(m.f, int) else [x if j == -1 else y[j] for j in m.f]  # from earlier layers
@@ -974,6 +977,7 @@ def parse_model(d, ch, verbose=True):  # model_dict, input_channels(3)
         LOGGER.info(f"\n{'':>3}{'from':>20}{'n':>3}{'params':>10}  {'module':<45}{'arguments':<30}")
     ch = [ch]
     layers, save, c2 = [], [], ch[-1]  # layers, savelist, ch out
+    is_backbone = False
     base_modules = frozenset(
         {
             Classify,
@@ -1119,24 +1123,36 @@ def parse_model(d, ch, verbose=True):  # model_dict, input_channels(3)
         elif m is CDC:
             c2 = ch[f[0]]
             args = [c2, args[1], args[2]]
+        elif m is Backbone:
+            is_backbone  = True
+            m = m(*args)
+            c2 = m.channels
         else:
             c2 = ch[f]
 
-        m_ = torch.nn.Sequential(*(m(*args) for _ in range(n))) if n > 1 else m(*args)  # module
-        t = str(m)[8:-2].replace("__main__.", "")  # module type
+        if isinstance(c2, list):
+            m_ = m
+            m_.backbone = True
+            t = "ultralytics.nn.modules.backbone.Backbone"
+        else:
+            m_ = torch.nn.Sequential(*(m(*args) for _ in range(n))) if n > 1 else m(*args)  # module
+            t = str(m)[8:-2].replace("__main__.", "")  # module type
         m_.np = sum(x.numel() for x in m_.parameters())  # number params
-        m_.i, m_.f, m_.type = i, f, t  # attach index, 'from' index, type
+        m_.i, m_.f, m_.type = i + 4 if is_backbone else i, f, t  # attach index, 'from' index, type
         if i<len(d["backbone"]):
             m_.part = "backbone"
         else:
             m_.part = "head"
         if verbose:
             LOGGER.info(f"{i:>3}{str(f):>20}{n_:>3}{m_.np:10.0f}  {t:<45}{str(args):<30}")  # print
-        save.extend(x % i for x in ([f] if isinstance(f, int) else f) if x != -1)  # append to savelist
+        save.extend(x % (i + 4 if is_backbone else i) for x in ([f] if isinstance(f, int) else f) if x != -1)  # append to savelist
         layers.append(m_)
         if i == 0:
             ch = []
-        ch.append(c2)
+        if isinstance(c2, list):
+            ch.extend(c2)
+        else:
+            ch.append(c2)   
     return torch.nn.Sequential(*layers), sorted(save)
 
 

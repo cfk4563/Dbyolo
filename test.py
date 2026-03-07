@@ -3,27 +3,26 @@ import os
 
 if __name__ == '__main__':
 
-    # model = [
-    #         # 'DByolo',
-    #         # 'DByolo_1_AaN',
-    #         # 'DByolo_1_BiFPN',
-    #         # 'DByolo_1_CaC',
-    #         # 'DByolo_1_DFM',
-    #         #  'DByolo_1_MDFM',
-    #         #  'DByolo_1_TFAM',
-    #         #  'DByolo_BnoFocus',
-    #         #  'DByolo_BnoHWD',
-    #     'DByolo_MnoAttention',
-    #     'DByolo_MnoGamma',
-    #     'DByolo_MonlyAttention',
-    #     'DByolo_MonlyResnet',
+    model = [
+        "sccyolo_yolov5",
+        "sccyolo_yolov8",
+        "sccyolo_yolov10",
+        "sccyolo_yolov11",
+        "sccyolo_yolov12",
+        "sccyolo3",
+        "sccyolo4_1_AaN",
+        "sccyolo4_1_BiFPN",
+        "sccyolo4_1_CaC",
+        "sccyolo4_1_DFM",
+        "sccyolo4_1_MDFM",
+        "sccyolo4_1_TFAM",
+        "sccyolo4_2_noAttention",
+        "sccyolo4_2_noGamma",
+             ]
 
-    #          ]
+    dir = r"/home/chenfk/chenfk/dbyolo/Dbyolo/runs/detect"
 
-    # dir = r"D:\Dbyolo\runs\detect"
-
-    # for name in model:
-    #     f = os.path.join(dir, name,r"weights\best.pt")
-
-    model = YOLO("/home/chenfk/chenfk/dbyolo/Dbyolo/runs/detect/train19/weights/best.pt")
-    model.val(data="LROC.yaml", split="test", epochs=200, imgsz= 640)
+    for name in model:
+        file = os.path.join(dir, name, r"weights/best.pt")
+        model = YOLO(file)
+        model.val(data="LROC.yaml", split="test", epochs=200, imgsz= 640)
