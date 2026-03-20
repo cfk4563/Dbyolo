@@ -54,9 +54,9 @@ if __name__ == '__main__':
     for item in yaml:
         model = YOLO(item)
         name = item.split(".")[0]
-        results = model.train(data="LROC.yaml",
-                              epochs=200,
-                              batch=8,
+        results = model.train(data="ODPLCD.yaml",
+                              epochs=1,
+                              batch=4,
                               imgsz=640,
                               pretrained=False,
                               workers=4,
