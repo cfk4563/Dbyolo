@@ -14,23 +14,23 @@ from ultralytics.utils.plotting import output_to_target , Annotator,Colors
 colors = Colors()
 
 def predict(model, x1, x2):
-    save = model.save
+    # save_list = model.save
     model = model.model
-    x = None
+    x = torch.concat([x1,x2],dim=0) 
     y = []  # outputs
     for m in model:
         if m.part == "backbone":
-            x1 = m(x1)
-            y.append(x1)
-        elif m.part == "backbone2":
-            x2 = m(x2)
-            y.append(x2)
+            x = m(x)
+            if hasattr(m, 'backbone'):
+                y.extend(x)
+            else:
+                y.append(x)
         else:
             if m.f != -1:  # if not from previous layer
                 x = y[m.f] if isinstance(m.f, int) else [x if j == -1 else y[j] for j in m.f]  # from earlier layers
             x = m(x)  # run
             y.append(x)  # save output
-    return x, y
+    return x, y # [y[i] for i in save_list]
 
 def plot_images(
     images,
@@ -189,50 +189,77 @@ def main(weights_path,ccd_path,dem_path,save):
     # )
     return feature_maps, ccd, dem
 
-weights_list = [
-                r'D:\Dbyolo\runs\detect\DByolo\weights\best.pt',
-                r'D:\Dbyolo\runs\detect\DByolo_1_AaN\weights\best.pt',
-                r'D:\Dbyolo\runs\detect\DByolo_1_BiFPN\weights\best.pt',
-                r'D:\Dbyolo\runs\detect\DByolo_1_CaC\weights\best.pt',
-                r'D:\Dbyolo\runs\detect\DByolo_1_DFM\weights\best.pt',
-                r'D:\Dbyolo\runs\detect\DByolo_1_MDFM\weights\best.pt',
-                r'D:\Dbyolo\runs\detect\DByolo_1_TFAM\weights\best.pt',
-                ]
+model_list = [
+    # "sccyolo_yolov5.yaml",
+    # "sccyolo_yolov8.yaml",
+    # "sccyolo_yolov10.yaml",
+    # "sccyolo_yolov11.yaml",
+    # "sccyolo_yolov12.yaml",
+    # "sccyolo4_6_ghostnet.yaml",
+    # "sccyolo4_6_lcnet.yaml",
+    # "sccyolo4_6_tinynet.yaml",
 
-img_path = r'C:\Users\HP\Desktop\img224.jpg'
+    # "sccyolo3.yaml",
+    # "sccyolo3_nochunk.yaml",
 
-for weights in weights_list:
-    # save = weights.split("\\")[4] +
+    # "sccyolo4_1_AaN.yaml",
+    # "sccyolo4_1_BiFPN.yaml",
+    # "sccyolo4_1_CaC.yaml",
+    # "sccyolo4_1_DFM.yaml",
+    # "sccyolo4_1_MDFM.yaml",
+    # "sccyolo4_1_TFAM.yaml",
 
-    save1 = weights.split("\\")[4]
-    save = save1 + ".jpg"
+    # "sccyolo4_2_noAttention.yaml",
+    # "sccyolo4_2_noGamma.yaml",
+    # "sccyolo4_2_onlyAttention.yaml",
+    # "sccyolo4_2_onlyresnet.yaml",
+
+    # "sccyolo4_3_noFocus.yaml",
+    # "sccyolo4_3_noWavefusion.yaml",
+    # "sccyolo4_3_noWavefusionFocus.yaml",
+
+    "sccyolo4_4_wf_noattn.yaml",
+    "sccyolo4_4_wf_noAttnCat.yaml",
+    "sccyolo4_4_wf_noCat.yaml",
+    
+    # "sccyolo4_5_adown.yaml",
+    # "sccyolo4_5_conv.yaml",
+    # "sccyolo4_5_DWconv.yaml",
+    # "sccyolo4_5_Focus.yaml",
+    # "sccyolo4_5_HWD.yaml",
+    # "sccyolo4_5_scdown.yaml",
+
+    "sccyolo4.yaml",
+]
+
+dir = "/home/chenfk/chenfk/dbyolo/Dbyolo/runs/detect"
+img_path = '/home/chenfk/chenfk/dbyolo/Dbyolo/datasets/LROC/gray/val/img_1752.jpg'
+
+for name in model_list:
+    name = name.split(".")[0]
+    
+    # 获取权重
+    weight = os.path.join(dir, name, r"weights/best.pt")
+    
+    #设置保存路径
+    os.makedirs("./outputs_vis",exist_ok=True)
+    os.makedirs("./heatmap",exist_ok=True)
+    save= name + ".jpg" # 保存图片名字
+    pred_save = os.path.join("outputs_vis", save)
+
     ccd_path = img_path
-    dem_path = img_path.replace("img","dem")
-    feature_maps, ccd, dem = main(weights, ccd_path, dem_path, save)
+    dem_path = img_path.replace("gray","dem")
+    feature_maps, ccd, dem = main(weight, ccd_path, dem_path, pred_save)
 
-    for i in [18,19,20,27, 30, 33]:
+    for i in [3,5,7]:
     # 绘制热力图
-        heatmap = draw_heatmap(feature_maps[i])
 
-        # 将热力图与原图叠加
-        overlay = cv2.addWeighted(ccd, 0.6, heatmap, 0.4, 0)
+        x_ccd, x_dem = torch.chunk(feature_maps[i], chunks=2, dim=0)
 
-        # 显示结果
-        plt.figure(figsize=(15, 5))
-
-        plt.subplot(132)
-        plt.imshow(cv2.cvtColor(heatmap, cv2.COLOR_BGR2RGB))
-        plt.title('Heatmap')
-        plt.axis('off')
-
-        plt.subplot(133)
-        plt.imshow(cv2.cvtColor(overlay, cv2.COLOR_BGR2RGB))
-        plt.title('Overlay')
-        plt.axis('off')
-
-        plt.tight_layout()
-        plt.show()
+        x_ccd = draw_heatmap(x_ccd)
+        x_dem = draw_heatmap(x_dem)
 
         # 保存结果
-        cv2.imwrite(f'./heatmap/heatmap{save1}{i}.jpg', heatmap)
-        cv2.imwrite(f'./heatmap/overlay{save1}{i}.jpg', overlay)
+        cv2.imwrite(f'./heatmap/ccd_{name}_{i}.jpg', x_ccd)
+        cv2.imwrite(f'./heatmap/dem_{name}_{i}.jpg', x_dem)
+        # cv2.imwrite(f'./heatmap/overlay{name}{i}.jpg', overlay)

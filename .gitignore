@@ -1,3 +1,7 @@
 datasets/
 runs/
 *.pyc
+heatmap*/
+*output*
+*output*/
+line_img/
