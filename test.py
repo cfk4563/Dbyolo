@@ -44,7 +44,7 @@ if __name__ == '__main__':
         "sccyolo4_5_scdown.yaml",
     ]
 
-    dir = r"/home/chenfk/chenfk/dbyolo/Dbyolo/runs/detect"
+    dir = r"/home/chenfk/chenfk/dbyolo/Dbyolo/runs/detect-3"
 
     for name in model:
         name =  name.split(".")[0]
@@ -70,5 +70,5 @@ if __name__ == '__main__':
         print(f"GFLOPs: {flops / 1e9:.2f}")
 
         model = YOLO(weight)
-        model.val(data="LROC.yaml", split="test", imgsz=640,name=save_name)
+        model.val(data="ODPLCD.yaml", split="test", imgsz=640,name=save_name)
         print("\n")
