@@ -55,8 +55,8 @@ if __name__ == '__main__':
         model = YOLO(item)
         name = item.split(".")[0]
         results = model.train(data="ODPLCD.yaml",
-                              epochs=1,
-                              batch=4,
+                              epochs=200,
+                              batch=8,
                               imgsz=640,
                               pretrained=False,
                               workers=4,
